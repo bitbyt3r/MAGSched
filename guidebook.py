@@ -13,16 +13,19 @@ PAGES = {}
 
 
 class Guidebook:
-    def __init__(self, apikey, guide, baseurl="https://builder.guidebook.com/open-api/v1/", page_ttl=0):
+    def __init__(self, apikey, guide, baseurl="https://builder.guidebook.com/open-api/v1/", page_ttl=0, interval=0):
         # Seconds a fetched page stays good for (0: always fetch).
         self.page_ttl = page_ttl
+        # Least seconds between the starts of two requests. Guidebook allows a burst of a few dozen
+        # and then refuses everything for a while, so it is cheaper never to burst.
+        self.interval = interval
+        self.last_request = None
         if not apikey:
             raise ValueError("A Guidebook API key is required")
         self.guide = guide
         self.baseurl = baseurl
         self.session = requests.Session()
         self.session.headers["Authorization"] = f"JWT {apikey}"
-        self.global_delay = 0.01
         # time.monotonic() after which no further request is started (None: no limit).
         self.deadline = None
 
@@ -30,30 +33,42 @@ class Guidebook:
         delay = 0.25
         result = None
         for _ in range(max_retries + 1):
-            if self.deadline is not None and time.monotonic() > self.deadline:
-                raise TimeoutError(f"Out of time before GET {url}")
-            time.sleep(self.global_delay)
+            self.wait(self.pause(), f"before GET {url}")
+            self.last_request = time.monotonic()
             result = self.session.get(url)
             print("GET", result.status_code, url)
             if result.status_code in [200, 201, 204, 400, 401, 403, 404, 405]:
                 # These codes are a final result to the request; others are ephemeral and get retried
-                if result.status_code == 200:
-                    # Speed back up once Guidebook is answering again
-                    self.global_delay = max(self.global_delay / 2, 0.01)
                 return result
             if result.status_code == 429:
-                # Server has asked us to slow down
-                self.global_delay = min(self.global_delay * 2, 10)
+                # Asked to slow down. Every request made while refused seems to count against us
+                # too, so wait at least as long as Guidebook usually takes to answer again.
+                delay = max(delay, 5.0)
                 try:
                     delay = max(delay, float(result.headers.get("Retry-After", 0)))
                 except ValueError:
                     pass
-            if self.deadline is not None and time.monotonic() + delay > self.deadline:
-                # Waiting would run past the deadline; stop while there is still time to exit cleanly.
-                raise TimeoutError(f"Out of time retrying GET {url} (last status {result.status_code})")
-            time.sleep(delay)
+            self.wait(delay, f"retrying GET {url} (last status {result.status_code})")
             delay *= 2
         raise RuntimeError(f"Failed to GET {url} (got {result.status_code} after {max_retries} retries)")
+
+    def pause(self):
+        """Seconds until the next request may start."""
+        if self.last_request is None:
+            return 0
+        return max(0.0, self.last_request + self.interval - time.monotonic())
+
+    def wait(self, seconds, what):
+        # Never sleep past the deadline: stop while there is still time to exit cleanly.
+        if self.deadline is not None and time.monotonic() + seconds > self.deadline:
+            raise TimeoutError(f"Out of time {what}")
+        time.sleep(seconds)
+
+    def forget(self, *paths):
+        """Drop the kept pages of these listings, so that they are fetched fresh next time."""
+        for url in list(PAGES):
+            if url[len(self.baseurl):].split("?")[0].rstrip("/") in paths:
+                del PAGES[url]
 
     def list_all(self, path, guide_filter="guide"):
         next_url = f"{self.baseurl}{path}"

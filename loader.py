@@ -147,7 +147,8 @@ def build_outputs(sessions, locations, tracks, content=None):
 def load(previous, deadline, schedule_deadline=None):
     """Build the cache. Raises TimeoutError if the schedule cannot be fetched by `schedule_deadline`;
     the pages it did get are kept (see guidebook.PAGES), so the next run in this process resumes."""
-    source = Guidebook(config.guidebook_api_key, config.guidebook_guide, page_ttl=config.page_ttl)
+    source = Guidebook(config.guidebook_api_key, config.guidebook_guide, page_ttl=config.page_ttl,
+                       interval=config.request_interval)
     source.deadline = schedule_deadline
     sessions, locations, tracks = fetch_schedule(source)
     try:
@@ -163,6 +164,9 @@ def load(previous, deadline, schedule_deadline=None):
     cache["content_fetched"] = fetched
     LAST.clear()
     LAST.update(cache)
+    # Published, so the next run fetches the schedule fresh. Pages of guide content that did not
+    # finish stay, for the next run to carry on from.
+    source.forget("sessions", "locations", "schedule-tracks")
     return cache, xml
 
 

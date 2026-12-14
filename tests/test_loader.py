@@ -264,3 +264,39 @@ def test_lambda_exits_cleanly_when_out_of_time(monkeypatch):
     result = loader.lambda_handler({}, Context())
     assert result["statusCode"] == 200 and "unfinished" in result["body"]
     assert client.puts == []  # nothing half-built is written
+
+
+def test_guidebook_paces_requests_and_forgets_published_listings():
+    import guidebook
+    guidebook.PAGES.clear()
+    starts = []
+
+    class Response:
+        status_code, headers = 200, {}
+
+        def __init__(self, url):
+            self.url = url
+
+        def json(self):
+            return {"results": [], "next": "https://g/sessions/?page=2" if self.url.endswith("guide=5") else None}
+
+    class Session:
+        headers = {}
+
+        def get(self, url):
+            starts.append(time.monotonic())
+            return Response(url)
+
+    source = guidebook.Guidebook("key", "5", baseurl="https://g/", page_ttl=60, interval=0.05)
+    source.session = Session()
+    list(source.list_all("sessions"))
+    list(source.list_all("maps"))
+    assert len(starts) == 3 and all(b - a >= 0.045 for a, b in zip(starts, starts[1:]))
+    source.forget("sessions")
+    assert list(guidebook.PAGES) == ["https://g/maps?guide=5"]
+    # Pacing never sleeps past the deadline.
+    import pytest
+    source.interval, source.deadline = 60, time.monotonic() + 1
+    with pytest.raises(TimeoutError):
+        source.get("https://g/x")
+    guidebook.PAGES.clear()
