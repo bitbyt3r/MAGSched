@@ -6,8 +6,16 @@ import requests
 import models
 
 
+# Pages already fetched, by URL: (time.monotonic() when fetched, parsed body). Module level so that it
+# outlives one invocation of a warm Lambda: a run that Guidebook rate limits to a crawl stops before
+# its timeout, and the next run carries on from the pages this one got instead of starting over.
+PAGES = {}
+
+
 class Guidebook:
-    def __init__(self, apikey, guide, baseurl="https://builder.guidebook.com/open-api/v1/"):
+    def __init__(self, apikey, guide, baseurl="https://builder.guidebook.com/open-api/v1/", page_ttl=0):
+        # Seconds a fetched page stays good for (0: always fetch).
+        self.page_ttl = page_ttl
         if not apikey:
             raise ValueError("A Guidebook API key is required")
         self.guide = guide
@@ -36,6 +44,13 @@ class Guidebook:
             if result.status_code == 429:
                 # Server has asked us to slow down
                 self.global_delay = min(self.global_delay * 2, 10)
+                try:
+                    delay = max(delay, float(result.headers.get("Retry-After", 0)))
+                except ValueError:
+                    pass
+            if self.deadline is not None and time.monotonic() + delay > self.deadline:
+                # Waiting would run past the deadline; stop while there is still time to exit cleanly.
+                raise TimeoutError(f"Out of time retrying GET {url} (last status {result.status_code})")
             time.sleep(delay)
             delay *= 2
         raise RuntimeError(f"Failed to GET {url} (got {result.status_code} after {max_retries} retries)")
@@ -45,13 +60,20 @@ class Guidebook:
         if self.guide:
             next_url += f"?{guide_filter}={self.guide}"
         while next_url:
-            result = self.get(next_url)
-            if result.status_code != 200:
-                # A partial listing must not pass for the whole one: it would drop the rest from the cache.
-                raise RuntimeError(f"GET {next_url} returned {result.status_code}")
-            data = result.json()
+            data = self.get_page(next_url)
             yield from data.get("results", [])
             next_url = data.get("next")
+
+    def get_page(self, url):
+        hit = PAGES.get(url)
+        if hit and time.monotonic() - hit[0] < self.page_ttl:
+            return hit[1]
+        result = self.get(url)
+        if result.status_code != 200:
+            # A partial listing must not pass for the whole one: it would drop the rest from the cache.
+            raise RuntimeError(f"GET {url} returned {result.status_code}")
+        PAGES[url] = (time.monotonic(), result.json())
+        return PAGES[url][1]
 
     def list_sessions(self):
         for session in self.list_all("sessions"):

@@ -20,8 +20,15 @@ CONTENT = {
 MEDIA_FIELDS = ("image", "thumbnail")
 
 
+# The cache the last run in this process wrote: where guide content carries over from when the
+# previous cache cannot be read back from storage.
+LAST = {}
+
+
 def fetch_schedule(source):
-    return list(source.list_sessions()), list(source.list_locations()), list(source.list_tracks())
+    # By id: pages fetched minutes apart can repeat a session that moved between them.
+    sessions = {x.id: x for x in source.list_sessions()}
+    return list(sessions.values()), list(source.list_locations()), list(source.list_tracks())
 
 
 class MediaStore:
@@ -137,8 +144,11 @@ def build_outputs(sessions, locations, tracks, content=None):
     return cache, xml
 
 
-def load(previous, deadline):
-    source = Guidebook(config.guidebook_api_key, config.guidebook_guide)
+def load(previous, deadline, schedule_deadline=None):
+    """Build the cache. Raises TimeoutError if the schedule cannot be fetched by `schedule_deadline`;
+    the pages it did get are kept (see guidebook.PAGES), so the next run in this process resumes."""
+    source = Guidebook(config.guidebook_api_key, config.guidebook_guide, page_ttl=config.page_ttl)
+    source.deadline = schedule_deadline
     sessions, locations, tracks = fetch_schedule(source)
     try:
         store = MediaStore()
@@ -151,6 +161,8 @@ def load(previous, deadline):
     content, fetched = refresh_content(source, previous, store, download, deadline, time.time())
     cache.update(content)
     cache["content_fetched"] = fetched
+    LAST.clear()
+    LAST.update(cache)
     return cache, xml
 
 
@@ -163,8 +175,14 @@ def lambda_handler(event, context):
         previous = json.loads(client.get_object(Bucket=config.cache_bucket, Key=config.cache_key)["Body"].read())
     except Exception as error:
         print("previous cache", error)
-        previous = {}
-    cache, xml = load(previous, deadline)
+        previous = LAST
+    try:
+        cache, xml = load(previous, deadline, schedule_deadline=deadline)
+    except TimeoutError as error:
+        # Not a failure: Lambda retries those, and more requests are what Guidebook is refusing.
+        # The pages fetched so far are kept, and the next scheduled run carries on from them.
+        print("unfinished", error)
+        return {'statusCode': 200, 'body': json.dumps({"unfinished": str(error)})}
     client.put_object(
         Body=json.dumps(cache).encode("utf-8"),
         Bucket=config.cache_bucket,
