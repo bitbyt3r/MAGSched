@@ -15,16 +15,23 @@ class Guidebook:
         self.session = requests.Session()
         self.session.headers["Authorization"] = f"JWT {apikey}"
         self.global_delay = 0.01
+        # time.monotonic() after which no further request is started (None: no limit).
+        self.deadline = None
 
     def get(self, url, max_retries=10):
         delay = 0.25
         result = None
         for _ in range(max_retries + 1):
+            if self.deadline is not None and time.monotonic() > self.deadline:
+                raise TimeoutError(f"Out of time before GET {url}")
             time.sleep(self.global_delay)
             result = self.session.get(url)
             print("GET", result.status_code, url)
             if result.status_code in [200, 201, 204, 400, 401, 403, 404, 405]:
                 # These codes are a final result to the request; others are ephemeral and get retried
+                if result.status_code == 200:
+                    # Speed back up once Guidebook is answering again
+                    self.global_delay = max(self.global_delay / 2, 0.01)
                 return result
             if result.status_code == 429:
                 # Server has asked us to slow down
@@ -40,7 +47,8 @@ class Guidebook:
         while next_url:
             result = self.get(next_url)
             if result.status_code != 200:
-                break
+                # A partial listing must not pass for the whole one: it would drop the rest from the cache.
+                raise RuntimeError(f"GET {next_url} returned {result.status_code}")
             data = result.json()
             yield from data.get("results", [])
             next_url = data.get("next")

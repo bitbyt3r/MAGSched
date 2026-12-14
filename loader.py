@@ -20,11 +20,8 @@ CONTENT = {
 MEDIA_FIELDS = ("image", "thumbnail")
 
 
-def fetch():
-    source = Guidebook(config.guidebook_api_key, config.guidebook_guide)
-    schedule = list(source.list_sessions()), list(source.list_locations()), list(source.list_tracks())
-    content = {key: list(getattr(source, method)()) for key, method in CONTENT.items()}
-    return schedule, content
+def fetch_schedule(source):
+    return list(source.list_sessions()), list(source.list_locations()), list(source.list_tracks())
 
 
 class MediaStore:
@@ -70,21 +67,56 @@ def mirror_media(records, store, download, deadline):
 
     A file that cannot be copied (out of time, or Guidebook failing) is left as
     None rather than as a Guidebook URL: consumers get our copy or nothing, and
-    the next run tries again.
+    the next run tries again. Returns how many there was no time to try.
     """
+    untried = 0
     for record in records:
         for field in MEDIA_FIELDS:
             url = getattr(record, field, None)
             if not url:
                 continue
             key = media_key(url)
-            if key not in store.keys and time.monotonic() < deadline:
-                try:
-                    body, content_type = download(url)
-                    store.put(key, body, content_type)
-                except Exception as error:
-                    print("media", url, error)
-            setattr(record, field, f"/media/{key}" if key in store.keys else None)
+            if store and key not in store.keys:
+                if time.monotonic() < deadline:
+                    try:
+                        body, content_type = download(url)
+                        store.put(key, body, content_type)
+                    except Exception as error:
+                        print("media", url, error)
+                else:
+                    untried += 1
+            copied = bool(store) and key in store.keys
+            setattr(record, field, f"/media/{key}" if copied else None)
+    return untried
+
+
+def refresh_content(source, previous, store, download, deadline, now):
+    """Guide content for the cache: the previous run's, with whatever is due refreshed.
+
+    The schedule is what this service is for, so it is fetched first and this
+    gets only the time left over. Each kind of content is refreshed on its own
+    clock and stalest first, so that when Guidebook is rate limiting and a run
+    only manages one of them, the next run moves on to another. Anything that
+    cannot be fetched keeps its previous value.
+    """
+    content = {key: previous.get(key, []) for key in CONTENT}
+    fetched = dict(previous.get("content_fetched", {}))
+    source.deadline = deadline
+    for key in sorted(CONTENT, key=lambda k: fetched.get(k, 0)):
+        if now - fetched.get(key, 0) < config.content_refresh:
+            continue
+        try:
+            records = list(getattr(source, CONTENT[key])())
+        except Exception as error:
+            print("content", key, error)
+            break
+        untried = mirror_media(records, store, download, deadline)
+        content[key] = [x.serialize() for x in records]
+        if not untried:
+            # With media still to copy, come back on the next run: copies are kept, so it gets further.
+            fetched[key] = now
+    source.deadline = None
+    return content, fetched
 
 
 def download(url):
@@ -105,18 +137,34 @@ def build_outputs(sessions, locations, tracks, content=None):
     return cache, xml
 
 
-def load():
-    (sessions, locations, tracks), content = fetch()
-    records = sessions + [x for group in content.values() for x in group]
-    mirror_media(records, MediaStore(), download, time.monotonic() + config.media_budget)
-    cache, xml = build_outputs(sessions, locations, tracks, content)
+def load(previous, deadline):
+    source = Guidebook(config.guidebook_api_key, config.guidebook_guide)
+    sessions, locations, tracks = fetch_schedule(source)
+    try:
+        store = MediaStore()
+    except Exception as error:
+        # Media is an extra: without somewhere to keep it the schedule still goes out.
+        print("media store", error)
+        store = None
+    mirror_media(sessions, store, download, deadline)
+    cache, xml = build_outputs(sessions, locations, tracks)
+    content, fetched = refresh_content(source, previous, store, download, deadline, time.time())
+    cache.update(content)
+    cache["content_fetched"] = fetched
     return cache, xml
 
 
 def lambda_handler(event, context):
     import boto3
-    cache, xml = load()
     client = boto3.client("s3")
+    # Leave time to write the outputs: a run that times out writes nothing at all.
+    deadline = time.monotonic() + context.get_remaining_time_in_millis() / 1000 - 20
+    try:
+        previous = json.loads(client.get_object(Bucket=config.cache_bucket, Key=config.cache_key)["Body"].read())
+    except Exception as error:
+        print("previous cache", error)
+        previous = {}
+    cache, xml = load(previous, deadline)
     client.put_object(
         Body=json.dumps(cache).encode("utf-8"),
         Bucket=config.cache_bucket,
@@ -138,7 +186,12 @@ def lambda_handler(event, context):
 if __name__ == "__main__":
     if not config.cache_file:
         raise SystemExit("Set CACHE_FILE to write the cache to a local file")
-    cache, xml = load()
+    try:
+        with open(config.cache_file) as filehandle:
+            previous = json.load(filehandle)
+    except (OSError, ValueError):
+        previous = {}
+    cache, xml = load(previous, time.monotonic() + config.media_budget)
     with open(config.cache_file, "w") as filehandle:
         json.dump(cache, filehandle)
     print(f"Wrote {config.cache_file} ({len(cache['sessions'])} sessions)")
