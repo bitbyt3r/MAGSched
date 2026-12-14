@@ -111,3 +111,78 @@ def test_guidebook_content_parsing():
     assert item["description"] == "<p>x</p>" and item["lists"] == ["1"] and item["locations"] == ["3"]
     assert next(source.list_maps()).serialize() == {
         "id": "6", "name": "Atrium", "description": None, "image": "http://i/m.png", "rank": 0}
+
+
+class FakeSource:
+    """Stands in for Guidebook: each kind of content either lists or fails."""
+
+    def __init__(self, failing=()):
+        self.failing = set(failing)
+        self.asked = []
+        self.deadline = None
+
+    def _list(self, name, records):
+        self.asked.append(name)
+        if name in self.failing:
+            raise TimeoutError("out of time")
+        return iter(records)
+
+    def list_custom_lists(self):
+        return self._list("lists", [models.CustomList(id="1", name="Guests", items=[])])
+
+    def list_list_items(self):
+        return self._list("list_items", [models.ListItem(id="2", name="A", image="https://x/a.png")])
+
+    def list_maps(self):
+        return self._list("maps", [models.Map(id="3", name="M", image="https://x/m.png", rank=0)])
+
+
+def ok_download(url):
+    return b"x", "image/png"
+
+
+def test_refresh_content_keeps_previous_when_guidebook_fails():
+    previous = {"lists": [{"id": "9", "name": "Old", "items": []}], "content_fetched": {"lists": 5}}
+    source = FakeSource(failing=["lists"])
+    content, fetched = loader.refresh_content(source, previous, FakeStore(), ok_download, float("inf"), now=10_000)
+    assert content["lists"] == previous["lists"] and fetched["lists"] == 5
+    # Stalest first: the two never fetched were tried before the one that had been.
+    assert source.asked == ["list_items", "maps", "lists"]
+    assert content["maps"][0]["image"].startswith("/media/") and fetched["maps"] == 10_000
+    assert source.deadline is None
+
+
+def test_refresh_content_skips_what_is_fresh():
+    previous = {"maps": [{"id": "3"}], "content_fetched": {"lists": 9_000, "list_items": 9_000, "maps": 9_000}}
+    source = FakeSource()
+    content, fetched = loader.refresh_content(source, previous, FakeStore(), ok_download, float("inf"), now=10_000)
+    assert source.asked == [] and content["maps"] == [{"id": "3"}] and fetched["maps"] == 9_000
+    loader.refresh_content(source, previous, FakeStore(), ok_download, float("inf"), now=20_000)
+    assert sorted(source.asked) == ["list_items", "lists", "maps"]
+
+
+def test_refresh_content_comes_back_for_uncopied_media():
+    source = FakeSource()
+    content, fetched = loader.refresh_content(source, {}, FakeStore(), ok_download, deadline=0, now=10_000)
+    assert content["maps"][0]["image"] is None and "maps" not in fetched
+    assert fetched["lists"] == 10_000  # nothing to copy there, so it is done
+    # No media store at all: content still goes out, without images.
+    content, _ = loader.refresh_content(FakeSource(), {}, None, ok_download, float("inf"), now=10_000)
+    assert content["list_items"][0]["name"] == "A" and content["list_items"][0]["image"] is None
+
+
+def test_guidebook_stops_at_deadline_and_refuses_partial_listings():
+    import pytest
+    from guidebook import Guidebook
+    source = Guidebook("key", "5")
+    source.deadline = 0
+    with pytest.raises(TimeoutError):
+        list(source.list_all("maps"))
+
+    class Response:
+        status_code = 403
+
+    source.deadline = None
+    source.get = lambda url: Response()
+    with pytest.raises(RuntimeError):
+        list(source.list_all("maps"))

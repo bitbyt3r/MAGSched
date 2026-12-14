@@ -8,7 +8,7 @@ The main goal is to avoid any API usage limits that external providers impose by
 
 Two AWS Lambda functions share one deployment package, built and deployed by `.github/workflows/deploy.yaml` on pushes to `main` (tests run first, and on every pull request):
 
-* **`magsched_guidebook_loader`** (`loader.lambda_handler`) — invoked on a schedule; pulls sessions, locations, schedule tracks, custom lists and their items, and maps from the Guidebook Open API and writes `cache.json` plus a pregenerated `frab.xml` to S3. Images and map files are copied into the same bucket under `media/`, so consumers never fetch from Guidebook. A failed refresh raises (visible in CloudWatch) and leaves the previous cache in place.
+* **`magsched_guidebook_loader`** (`loader.lambda_handler`) — invoked on a schedule; pulls sessions, locations and schedule tracks from the Guidebook Open API on every run, and writes `cache.json` plus a pregenerated `frab.xml` to S3. Custom lists, their items and maps are refreshed at most once per `CONTENT_REFRESH`, in whatever time the run has left after the schedule, and keep their previous values when Guidebook is rate limiting. Images and map files are copied into the same bucket under `media/`, so consumers never fetch from Guidebook. A failed refresh raises (visible in CloudWatch) and leaves the previous cache in place.
 * **`magsched_guidebook_frontend`** (`frontend.lambda_handler`) — a Flask app served through API Gateway via `apig-wsgi`; reads `cache.json` from S3 (memoized for ~15 seconds per warm container) and serves the API and display pages below.
 
 ## Configuration
@@ -21,7 +21,8 @@ Environment variables:
 * `FRAB_URL` - When set, `/frab` redirects here (e.g. a public S3 object URL) instead of to a short-lived presigned URL
 * `MEDIA_PREFIX` - S3 key prefix that copied media is stored under (default `media/`). The loader needs to list the bucket and write under this prefix.
 * `MEDIA_URL` - When set, `/media/<key>` redirects here (e.g. a CDN over the media prefix) instead of to a short-lived presigned URL
-* `MEDIA_BUDGET` - Seconds one loader run may spend copying new media (default 60). Media not copied yet is `null` in the cache and is picked up by the next run.
+* `CONTENT_REFRESH` - Seconds between refreshes of each kind of guide content: lists, list items, maps (default 3600)
+* `MEDIA_BUDGET` - Seconds a local `python loader.py` run may spend on guide content and media (default 60); the Lambda uses what is left of its timeout. Media not copied yet is `null` in the cache and is picked up by the next run.
 * `MEDIA_DIR` - Where media is kept when `CACHE_FILE` is set (default: a `media` directory next to the cache file)
 * `CACHE_FILE` - When set, read/write the cache from this local file instead of S3 (local development)
 * `TIME_LOOP` - Set to `true` to replay the cached schedule endlessly, shifted onto the current time (for testing displays). The cycle advances in whole days, so sessions keep their real clock times.

@@ -16,8 +16,12 @@ media_prefix = os.environ.get("MEDIA_PREFIX", "media/")
 media_dir = os.environ.get("MEDIA_DIR", os.path.join(os.path.dirname(cache_file) or ".", "media"))
 # When set, /media/<key> redirects here instead of to a presigned S3 URL (e.g. a CDN over the bucket).
 media_url = os.environ.get("MEDIA_URL", "")
-# Seconds one loader run may spend copying new media; anything left over is picked up by the next run.
+# Seconds a local loader run (python loader.py) may spend on guide content and media. The Lambda uses
+# whatever is left of its own timeout instead; either way the rest is picked up by the next run.
 media_budget = float(os.environ.get("MEDIA_BUDGET", "60"))
+# Seconds between refreshes of each kind of guide content (lists, list items, maps). The schedule is
+# fetched on every run; this content changes rarely and costs many Guidebook requests.
+content_refresh = float(os.environ.get("CONTENT_REFRESH", "3600"))
 
 guidebook_api_key = os.environ.get("GUIDEBOOK_API_KEY", "")
 guidebook_guide = os.environ.get("GUIDEBOOK_GUIDE", "")
