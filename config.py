@@ -19,6 +19,10 @@ media_url = os.environ.get("MEDIA_URL", "")
 # Seconds a local loader run (python loader.py) may spend on guide content and media. The Lambda uses
 # whatever is left of its own timeout instead; either way the rest is picked up by the next run.
 media_budget = float(os.environ.get("MEDIA_BUDGET", "60"))
+# Seconds a page fetched from Guidebook is reused for. Guidebook rate limits hard enough that one run
+# often cannot fetch the whole schedule; within this window the next run resumes from the pages the
+# last one got. It is also the most often the schedule is fetched in full.
+page_ttl = float(os.environ.get("PAGE_TTL", "600"))
 # Seconds between refreshes of each kind of guide content (lists, list items, maps). The schedule is
 # fetched on every run; this content changes rarely and costs many Guidebook requests.
 content_refresh = float(os.environ.get("CONTENT_REFRESH", "3600"))

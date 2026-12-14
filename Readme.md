@@ -8,7 +8,7 @@ The main goal is to avoid any API usage limits that external providers impose by
 
 Two AWS Lambda functions share one deployment package, built and deployed by `.github/workflows/deploy.yaml` on pushes to `main` (tests run first, and on every pull request):
 
-* **`magsched_guidebook_loader`** (`loader.lambda_handler`) — invoked on a schedule; pulls sessions, locations and schedule tracks from the Guidebook Open API on every run, and writes `cache.json` plus a pregenerated `frab.xml` to S3. Custom lists, their items and maps are refreshed at most once per `CONTENT_REFRESH`, in whatever time the run has left after the schedule, and keep their previous values when Guidebook is rate limiting. Images and map files are copied into the same bucket under `media/`, so consumers never fetch from Guidebook. A failed refresh raises (visible in CloudWatch) and leaves the previous cache in place.
+* **`magsched_guidebook_loader`** (`loader.lambda_handler`) — invoked on a schedule; pulls sessions, locations and schedule tracks from the Guidebook Open API on every run, and writes `cache.json` plus a pregenerated `frab.xml` to S3. Custom lists, their items and maps are refreshed at most once per `CONTENT_REFRESH`, in whatever time the run has left after the schedule, and keep their previous values when Guidebook is rate limiting. Images and map files are copied into the same bucket under `media/`, so consumers never fetch from Guidebook. A failed refresh raises (visible in CloudWatch) and leaves the previous cache in place. The loader's role needs `s3:GetObject` on the cache (to carry guide content over between runs) and `s3:ListBucket` plus `s3:PutObject` under `media/`; without them it still publishes the schedule, but guide content is refetched after every cold start and has no images.
 * **`magsched_guidebook_frontend`** (`frontend.lambda_handler`) — a Flask app served through API Gateway via `apig-wsgi`; reads `cache.json` from S3 (memoized for ~15 seconds per warm container) and serves the API and display pages below.
 
 ## Configuration
@@ -21,6 +21,7 @@ Environment variables:
 * `FRAB_URL` - When set, `/frab` redirects here (e.g. a public S3 object URL) instead of to a short-lived presigned URL
 * `MEDIA_PREFIX` - S3 key prefix that copied media is stored under (default `media/`). The loader needs to list the bucket and write under this prefix.
 * `MEDIA_URL` - When set, `/media/<key>` redirects here (e.g. a CDN over the media prefix) instead of to a short-lived presigned URL
+* `PAGE_TTL` - Seconds a page fetched from Guidebook is reused for (default 600). Guidebook rate limits hard enough that one run often cannot fetch the whole schedule: a run that is out of time exits cleanly, and the next one resumes from the pages already fetched. Also the most often the schedule is fetched in full.
 * `CONTENT_REFRESH` - Seconds between refreshes of each kind of guide content: lists, list items, maps (default 3600)
 * `MEDIA_BUDGET` - Seconds a local `python loader.py` run may spend on guide content and media (default 60); the Lambda uses what is left of its timeout. Media not copied yet is `null` in the cache and is picked up by the next run.
 * `MEDIA_DIR` - Where media is kept when `CACHE_FILE` is set (default: a `media` directory next to the cache file)

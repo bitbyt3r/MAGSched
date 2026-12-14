@@ -1,4 +1,5 @@
 import json
+import time
 import xml.etree.ElementTree as ET
 
 import loader
@@ -186,3 +187,80 @@ def test_guidebook_stops_at_deadline_and_refuses_partial_listings():
     source.get = lambda url: Response()
     with pytest.raises(RuntimeError):
         list(source.list_all("maps"))
+
+
+def test_guidebook_resumes_from_pages_already_fetched():
+    import pytest
+    import guidebook
+    guidebook.PAGES.clear()
+    served = []
+
+    class Response:
+        def __init__(self, status, body=None):
+            self.status_code, self.body, self.headers = status, body, {}
+
+        def json(self):
+            return self.body
+
+    pages = {
+        "https://g/maps?guide=5": {"results": [{"id": 1}], "next": "https://g/maps?page=2"},
+        "https://g/maps?page=2": {"results": [{"id": 2}], "next": None},
+    }
+    limited = {"https://g/maps?page=2"}
+
+    class Session:
+        headers = {}
+
+        def get(self, url):
+            served.append(url)
+            return Response(429) if url in limited else Response(200, pages[url])
+
+    source = guidebook.Guidebook("key", "5", baseurl="https://g/", page_ttl=60)
+    source.session = Session()
+    source.deadline = time.monotonic() + 0.1
+    with pytest.raises(TimeoutError):
+        list(source.list_all("maps"))
+    # The next run: page one is not asked for again, and the listing completes.
+    limited.clear()
+    served.clear()
+    again = guidebook.Guidebook("key", "5", baseurl="https://g/", page_ttl=60)
+    again.session = Session()
+    assert [x["id"] for x in again.list_all("maps")] == [1, 2]
+    assert served == ["https://g/maps?page=2"]
+    # Without a ttl every page is fetched fresh.
+    served.clear()
+    fresh = guidebook.Guidebook("key", "5", baseurl="https://g/")
+    fresh.session = Session()
+    list(fresh.list_all("maps"))
+    assert len(served) == 2
+    guidebook.PAGES.clear()
+
+
+def test_lambda_exits_cleanly_when_out_of_time(monkeypatch):
+    import sys
+    import types
+
+    class Client:
+        def __init__(self):
+            self.puts = []
+
+        def get_object(self, **kwargs):
+            raise RuntimeError("AccessDenied")
+
+        def put_object(self, **kwargs):
+            self.puts.append(kwargs["Key"])
+
+    client = Client()
+    monkeypatch.setitem(sys.modules, "boto3", types.SimpleNamespace(client=lambda name: client))
+
+    class Context:
+        def get_remaining_time_in_millis(self):
+            return 120000
+
+    def out_of_time(previous, deadline, schedule_deadline=None):
+        raise TimeoutError("rate limited")
+
+    monkeypatch.setattr(loader, "load", out_of_time)
+    result = loader.lambda_handler({}, Context())
+    assert result["statusCode"] == 200 and "unfinished" in result["body"]
+    assert client.puts == []  # nothing half-built is written
