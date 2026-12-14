@@ -21,7 +21,8 @@ Environment variables:
 * `FRAB_URL` - When set, `/frab` redirects here (e.g. a public S3 object URL) instead of to a short-lived presigned URL
 * `MEDIA_PREFIX` - S3 key prefix that copied media is stored under (default `media/`). The loader needs to list the bucket and write under this prefix.
 * `MEDIA_URL` - When set, `/media/<key>` redirects here (e.g. a CDN over the media prefix) instead of to a short-lived presigned URL
-* `PAGE_TTL` - Seconds a page fetched from Guidebook is reused for (default 600). Guidebook rate limits hard enough that one run often cannot fetch the whole schedule: a run that is out of time exits cleanly, and the next one resumes from the pages already fetched. Also the most often the schedule is fetched in full.
+* `REQUEST_INTERVAL` - Least seconds between two requests to Guidebook (default 1). Guidebook allows a burst of a few dozen requests and then answers 429 for a minute or more, so the loader paces itself instead. A full run is 50 to 60 requests: give the Lambda a timeout comfortably above that many intervals.
+* `PAGE_TTL` - Seconds the pages of an unfinished listing are kept for (default 1800). A run that is out of time exits cleanly, and the next one resumes from the pages already fetched, so this must be longer than the time between runs. The schedule's pages are dropped once a run publishes them.
 * `CONTENT_REFRESH` - Seconds between refreshes of each kind of guide content: lists, list items, maps (default 3600)
 * `MEDIA_BUDGET` - Seconds a local `python loader.py` run may spend on guide content and media (default 60); the Lambda uses what is left of its timeout. Media not copied yet is `null` in the cache and is picked up by the next run.
 * `MEDIA_DIR` - Where media is kept when `CACHE_FILE` is set (default: a `media` directory next to the cache file)
