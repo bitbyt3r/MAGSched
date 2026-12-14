@@ -33,10 +33,10 @@ class Guidebook:
             delay *= 2
         raise RuntimeError(f"Failed to GET {url} (got {result.status_code} after {max_retries} retries)")
 
-    def list_all(self, path):
+    def list_all(self, path, guide_filter="guide"):
         next_url = f"{self.baseurl}{path}"
         if self.guide:
-            next_url += f"?guide={self.guide}"
+            next_url += f"?{guide_filter}={self.guide}"
         while next_url:
             result = self.get(next_url)
             if result.status_code != 200:
@@ -56,7 +56,8 @@ class Guidebook:
                 session.get("name"),
                 session.get("description_html"),
                 [str(x) for x in session.get("locations")],
-                [str(x) for x in session.get("schedule_tracks")]
+                [str(x) for x in session.get("schedule_tracks")],
+                session.get("image")
             )
 
     def list_locations(self):
@@ -66,3 +67,41 @@ class Guidebook:
     def list_tracks(self):
         for track in self.list_all("schedule-tracks"):
             yield models.Track(str(track.get("id")), track.get("name"))
+
+    def list_custom_lists(self):
+        # A relation places one item in one list; its rank is the display order there.
+        ranked = {}
+        for relation in self.list_all("custom-list-item-relations", "custom_list__guide"):
+            ranked.setdefault(relation.get("custom_list"), []).append(
+                (relation.get("rank") or 0, relation.get("custom_list_item"))
+            )
+        for custom_list in self.list_all("custom-lists"):
+            yield models.CustomList(
+                id=str(custom_list.get("id")),
+                name=custom_list.get("name"),
+                items=[str(item) for _, item in sorted(ranked.get(custom_list.get("id"), []))],
+            )
+
+    def list_list_items(self):
+        for item in self.list_all("custom-list-items"):
+            yield models.ListItem(
+                id=str(item.get("id")),
+                name=item.get("name"),
+                subtitle=item.get("subtitle"),
+                description=item.get("description_html"),
+                lists=[str(x) for x in item.get("custom_lists") or []],
+                locations=[str(x) for x in item.get("locations") or []],
+                image=item.get("image"),
+                thumbnail=item.get("thumbnail"),
+                contact_email=item.get("contact_email"),
+            )
+
+    def list_maps(self):
+        for guide_map in self.list_all("maps"):
+            yield models.Map(
+                id=str(guide_map.get("id")),
+                name=guide_map.get("name"),
+                description=guide_map.get("description"),
+                image=guide_map.get("image"),
+                rank=guide_map.get("rank") or 0,
+            )

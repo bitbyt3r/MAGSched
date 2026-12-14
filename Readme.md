@@ -8,7 +8,7 @@ The main goal is to avoid any API usage limits that external providers impose by
 
 Two AWS Lambda functions share one deployment package, built and deployed by `.github/workflows/deploy.yaml` on pushes to `main` (tests run first, and on every pull request):
 
-* **`magsched_guidebook_loader`** (`loader.lambda_handler`) — invoked on a schedule; pulls sessions, locations, and schedule tracks from the Guidebook Open API and writes `cache.json` plus a pregenerated `frab.xml` to S3. A failed refresh raises (visible in CloudWatch) and leaves the previous cache in place.
+* **`magsched_guidebook_loader`** (`loader.lambda_handler`) — invoked on a schedule; pulls sessions, locations, schedule tracks, custom lists and their items, and maps from the Guidebook Open API and writes `cache.json` plus a pregenerated `frab.xml` to S3. Images and map files are copied into the same bucket under `media/`, so consumers never fetch from Guidebook. A failed refresh raises (visible in CloudWatch) and leaves the previous cache in place.
 * **`magsched_guidebook_frontend`** (`frontend.lambda_handler`) — a Flask app served through API Gateway via `apig-wsgi`; reads `cache.json` from S3 (memoized for ~15 seconds per warm container) and serves the API and display pages below.
 
 ## Configuration
@@ -19,6 +19,10 @@ Environment variables:
 * `GUIDEBOOK_GUIDE` - The guide number to pull, as a string
 * `CACHE_BUCKET` / `CACHE_KEY` / `FRAB_KEY` - S3 locations of the cache and the pregenerated Frab feed (defaults: `magsched-cache` / `cache.json` / `frab.xml`)
 * `FRAB_URL` - When set, `/frab` redirects here (e.g. a public S3 object URL) instead of to a short-lived presigned URL
+* `MEDIA_PREFIX` - S3 key prefix that copied media is stored under (default `media/`). The loader needs to list the bucket and write under this prefix.
+* `MEDIA_URL` - When set, `/media/<key>` redirects here (e.g. a CDN over the media prefix) instead of to a short-lived presigned URL
+* `MEDIA_BUDGET` - Seconds one loader run may spend copying new media (default 60). Media not copied yet is `null` in the cache and is picked up by the next run.
+* `MEDIA_DIR` - Where media is kept when `CACHE_FILE` is set (default: a `media` directory next to the cache file)
 * `CACHE_FILE` - When set, read/write the cache from this local file instead of S3 (local development)
 * `TIME_LOOP` - Set to `true` to replay the cached schedule endlessly, shifted onto the current time (for testing displays). The cycle advances in whole days, so sessions keep their real clock times.
 * `TIME_LOOP_OFFSET` - Seconds added to the clock before the loop calculation, to jump the replay to a different point in the schedule (e.g. `-115200` shows the con as it was 32 hours earlier in the cycle)
@@ -142,6 +146,53 @@ Returns a single track by ID:
     "name": "Arcade"
 }
 ```
+
+### GET /lists
+
+Returns the guide's custom lists (Guidebook's containers for things like guests, vendors, or info pages), with the same sorting and filtering as locations. `items` holds list item IDs in the order the guide displays them:
+```json
+{
+    "id": "10",
+    "name": "Guests",
+    "items": ["101", "100"]
+}
+```
+
+### GET /list-items
+
+Returns custom list items. Filter to one list with `?lists=<list id>`. `description` is HTML, as written in Guidebook.
+```json
+{
+    "id": "100",
+    "name": "Zed Band",
+    "subtitle": "Chiptune",
+    "description": "<p>Loud.</p>",
+    "lists": ["10"],
+    "locations": ["530641"],
+    "image": "/media/0f3c...e1.png",
+    "thumbnail": "/media/9ab2...7d.jpg",
+    "contact_email": null
+}
+```
+
+### GET /maps
+
+Returns the guide's maps. Sort with `?sort=rank` for the guide's own order.
+```json
+{
+    "id": "6",
+    "name": "Atrium",
+    "description": "Main floor",
+    "image": "/media/0f3c...e1.png",
+    "rank": 0.0
+}
+```
+
+`/lists/<id>`, `/list-items/<id>`, and `/maps/<id>` each return a single object.
+
+### GET /media/&lt;key&gt;
+
+Every `image` and `thumbnail` value (on sessions too) is either `null` or a path of this form, relative to this server. It redirects (302) to the file itself, a copy held in this service's own storage. A browser page on another origin that reads the bytes (rather than just showing the image) needs the bucket or CDN behind the redirect to allow cross-origin GETs.
 
 ### GET /frab
 

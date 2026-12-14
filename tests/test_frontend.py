@@ -103,3 +103,31 @@ def test_large_responses_gzipped(client, monkeypatch):
     # Without Accept-Encoding the body stays uncompressed
     response = client.get("/frab", headers={"Accept-Encoding": "identity"})
     assert "Content-Encoding" not in response.headers
+
+
+def test_guide_content(client):
+    lists = client.get("/lists").json
+    assert [x["name"] for x in lists] == ["Empty List", "Guests"]
+    assert client.get("/lists/10").json["items"] == ["101", "100"]
+    items = client.get("/list-items?lists=10").json
+    assert [x["id"] for x in items] == ["101", "100"]  # sorted by name
+    assert client.get("/list-items?lists=11").json == []
+    assert client.get("/list-items/100").json["thumbnail"].startswith("/media/")
+    maps = client.get("/maps?sort=rank").json
+    assert [x["name"] for x in maps] == ["Atrium", "Lower Level"]
+    assert client.get("/sessions/1").json["image"].startswith("/media/")
+    assert client.get("/sessions/2").json["image"] is None
+
+
+def test_media(client, tmp_path, monkeypatch):
+    import config
+    key = "a" * 32 + ".png"
+    (tmp_path / key).write_bytes(b"png")
+    monkeypatch.setattr(config, "media_dir", str(tmp_path))
+    response = client.get(f"/media/{key}")
+    assert response.data == b"png"
+    assert response.headers["Access-Control-Allow-Origin"] == "*"
+    assert client.get("/media/" + "b" * 32 + ".png").status_code == 404
+    assert client.get("/media/..%2Fconfig.py").status_code == 404
+    monkeypatch.setattr(config, "media_url", "https://cdn.example.com/media/")
+    assert client.get(f"/media/{key}").headers["Location"] == f"https://cdn.example.com/media/{key}"
