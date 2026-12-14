@@ -10,6 +10,15 @@ cache_key = os.environ.get("CACHE_KEY", "cache.json")
 # When set, read/write the cache from this local file instead of S3 (local dev and tests).
 cache_file = os.environ.get("CACHE_FILE", "")
 
+# Images and map files are copied out of Guidebook to here, so consumers never depend on its CDN.
+media_prefix = os.environ.get("MEDIA_PREFIX", "media/")
+# With CACHE_FILE set, media is kept in this directory instead of S3.
+media_dir = os.environ.get("MEDIA_DIR", os.path.join(os.path.dirname(cache_file) or ".", "media"))
+# When set, /media/<key> redirects here instead of to a presigned S3 URL (e.g. a CDN over the bucket).
+media_url = os.environ.get("MEDIA_URL", "")
+# Seconds one loader run may spend copying new media; anything left over is picked up by the next run.
+media_budget = float(os.environ.get("MEDIA_BUDGET", "60"))
+
 guidebook_api_key = os.environ.get("GUIDEBOOK_API_KEY", "")
 guidebook_guide = os.environ.get("GUIDEBOOK_GUIDE", "")
 

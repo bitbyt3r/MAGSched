@@ -36,7 +36,8 @@ class Session:
             data.get("name"),
             data.get("description"),
             data.get("locations"),
-            data.get("tracks")
+            data.get("tracks"),
+            data.get("image")
         )
 
     def __init__(
@@ -48,7 +49,8 @@ class Session:
         name: str,
         description: str,
         locations: List[str],
-        tracks: List[str]
+        tracks: List[str],
+        image: str = None
     ):
         self.id = id
         self.start_time = start_time
@@ -58,6 +60,7 @@ class Session:
         self.description = description
         self.locations = locations
         self.tracks = tracks
+        self.image = image
         for label, value in [("start_time", start_time), ("end_time", end_time)]:
             if value.tzinfo is None or value.utcoffset() is None:
                 raise ValueError(f"Session {id} has a naive {label}")
@@ -71,5 +74,35 @@ class Session:
             "name": self.name,
             "description": self.description,
             "locations": self.locations,
-            "tracks": self.tracks
+            "tracks": self.tracks,
+            "image": self.image
         }
+
+
+class Record:
+    """Guide content that is not part of the schedule: plain fields in, the same fields out."""
+    fields = ()
+
+    @classmethod
+    def extract(cls, data: dict):
+        return cls(**data)
+
+    def __init__(self, **data):
+        for field in self.fields:
+            setattr(self, field, data.get(field))
+
+    def serialize(self):
+        return {field: getattr(self, field) for field in self.fields}
+
+
+class CustomList(Record):
+    # items: ListItem ids in the order the guide displays them
+    fields = ("id", "name", "items")
+
+
+class ListItem(Record):
+    fields = ("id", "name", "subtitle", "description", "lists", "locations", "image", "thumbnail", "contact_email")
+
+
+class Map(Record):
+    fields = ("id", "name", "description", "image", "rank")

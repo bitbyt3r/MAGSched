@@ -1,10 +1,11 @@
 import datetime
 import gzip
 import json
+import re
 import time
 import traceback
 
-from flask import Flask, jsonify, make_response, redirect, render_template, request
+from flask import Flask, jsonify, make_response, redirect, render_template, request, send_from_directory
 
 import config
 import models
@@ -79,8 +80,12 @@ def shift_onto_now(sessions):
         session.end_time += time_offset
 
 
+# URL name -> model, for the guide content cached alongside the schedule.
+CONTENT = {"lists": models.CustomList, "list-items": models.ListItem, "maps": models.Map}
+
+
 def get_collection(collection):
-    if collection not in ("sessions", "locations", "tracks"):
+    if collection not in ("sessions", "locations", "tracks", *CONTENT):
         return None
     if time.time() - cache.get("age", 0) > 15:
         try:
@@ -91,6 +96,8 @@ def get_collection(collection):
             cache["sessions"] = sessions
             cache["locations"] = [models.Location.extract(x) for x in resources.get("locations", [])]
             cache["tracks"] = [models.Track.extract(x) for x in resources.get("tracks", [])]
+            for name, model in CONTENT.items():
+                cache[name] = [model.extract(x) for x in resources.get(name.replace("-", "_"), [])]
         except Exception:
             # Keep serving the previous cache; retry on the next refresh window.
             traceback.print_exc()
@@ -152,6 +159,23 @@ def search(collection, default_limit=10):
 @app.route("/")
 def root():
     return render_template("index.html")
+
+
+@app.route("/media/<key>")
+def media(key):
+    # Media is too big to pass through the Lambda, so hand out its real location.
+    if not re.fullmatch(r"[0-9a-f]{32}\.[a-z0-9]{1,5}", key):
+        return f"Unknown media {key}", 404
+    if config.media_url:
+        return redirect(f"{config.media_url.rstrip('/')}/{key}")
+    if config.cache_file:
+        return send_from_directory(config.media_dir, key)
+    url = s3_client().generate_presigned_url(
+        "get_object",
+        Params={"Bucket": config.cache_bucket, "Key": config.media_prefix + key},
+        ExpiresIn=600,
+    )
+    return redirect(url)
 
 
 @app.route("/<collection>")
