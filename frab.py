@@ -1,3 +1,4 @@
+import re
 import uuid
 import xml.etree.ElementTree as ET
 import zoneinfo
@@ -13,13 +14,37 @@ EVENT_TAGS = [
 ]
 
 
+# Tags that start and end a line of their own; the ones in PARAGRAPHS also get a blank line around them.
+PARAGRAPHS = {"p", "ul", "ol", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6"}
+BLOCKS = PARAGRAPHS | {"div", "li", "tr"}
+
+
 class _TextExtractor(HTMLParser):
     def __init__(self):
         super().__init__()
         self.parts = []
+        self.pending = 0  # newlines owed before the next text
+        self.fresh = True  # nothing on this line yet, so a block start adds no break
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "br":
+            self.parts.append("\n")
+        elif tag == "li":
+            self.parts.append("\n" * max(self.pending, 0 if self.fresh else 1) + "- ")
+            self.pending, self.fresh = 0, True
+        else:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag):
+        if tag in BLOCKS and not self.fresh:
+            self.pending = max(self.pending, 2 if tag in PARAGRAPHS else 1)
 
     def handle_data(self, data):
-        self.parts.append(data)
+        # Whitespace in HTML source is not a line break; only tags are
+        data = re.sub(r"\s+", " ", data)
+        if data.strip() or not (self.pending or self.fresh):
+            self.parts.append("\n" * self.pending + data)
+            self.pending, self.fresh = 0, False
 
 
 def strip_html(text):
@@ -27,7 +52,9 @@ def strip_html(text):
         return ""
     parser = _TextExtractor()
     parser.feed(text)
-    return "".join(parser.parts)
+    parser.close()
+    text = re.sub(r" *\n *", "\n", "".join(parser.parts))
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 def make_guid(collection, id):

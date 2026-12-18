@@ -59,6 +59,13 @@ def test_description_stripped(client):
     assert results[0]["description"] == "Description 1"
 
 
+def test_description_keeps_line_breaks():
+    from frab import strip_html
+    html = "<p>First.</p><p>Second<br>third &amp;\n  more</p><ul><li>one</li><li><p>two</p></li></ul><div>end</div>"
+    assert strip_html(html) == "First.\n\nSecond\nthird & more\n\n- one\n- two\n\nend"
+    assert strip_html("no tags") == "no tags"
+
+
 def test_null_description(client):
     results = client.get("/sessions?limit=-1&id=13").json
     assert results[0]["description"] == ""
