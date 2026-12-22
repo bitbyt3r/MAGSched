@@ -8,7 +8,7 @@ The main goal is to avoid any API usage limits that external providers impose by
 
 Two AWS Lambda functions share one deployment package, built and deployed by `.github/workflows/deploy.yaml` on pushes to `main` (tests run first, and on every pull request):
 
-* **`magsched_guidebook_loader`** (`loader.lambda_handler`) — invoked on a schedule; pulls sessions, locations and schedule tracks from the Guidebook Open API on every run, and writes `cache.json` plus a pregenerated `frab.xml` to S3. Custom lists, their items and maps are refreshed at most once per `CONTENT_REFRESH`, in whatever time the run has left after the schedule, and keep their previous values when Guidebook is rate limiting. Images and map files are copied into the same bucket under `media/`, so consumers never fetch from Guidebook. A failed refresh raises (visible in CloudWatch) and leaves the previous cache in place. The loader's role needs `s3:GetObject` on the cache (to carry guide content over between runs) and `s3:ListBucket` plus `s3:PutObject` under `media/`; without them it still publishes the schedule, but guide content is refetched after every cold start and has no images.
+* **`magsched_guidebook_loader`** (`loader.lambda_handler`) — invoked on a schedule; pulls sessions, locations and schedule tracks from the Guidebook Open API on every run, and writes `cache.json` plus a pregenerated `frab.xml` to S3. Custom lists, their items, maps and links are refreshed at most once per `CONTENT_REFRESH`, in whatever time the run has left after the schedule, and keep their previous values when Guidebook is rate limiting. Images and map files are copied into the same bucket under `media/`, so consumers never fetch from Guidebook. A failed refresh raises (visible in CloudWatch) and leaves the previous cache in place. The loader's role needs `s3:GetObject` on the cache (to carry guide content over between runs) and `s3:ListBucket` plus `s3:PutObject` under `media/`; without them it still publishes the schedule, but guide content is refetched after every cold start and has no images.
 * **`magsched_guidebook_frontend`** (`frontend.lambda_handler`) — a Flask app served through API Gateway via `apig-wsgi`; reads `cache.json` from S3 (memoized for ~15 seconds per warm container) and serves the API and display pages below.
 
 ## Configuration
@@ -23,7 +23,7 @@ Environment variables:
 * `MEDIA_URL` - When set, `/media/<key>` redirects here (e.g. a CDN over the media prefix) instead of to a short-lived presigned URL
 * `REQUEST_INTERVAL` - Least seconds between two requests to Guidebook (default 1). Guidebook allows a burst of a few dozen requests and then answers 429 for a minute or more, so the loader paces itself instead. A full run is 50 to 60 requests: give the Lambda a timeout comfortably above that many intervals.
 * `PAGE_TTL` - Seconds the pages of an unfinished listing are kept for (default 1800). A run that is out of time exits cleanly, and the next one resumes from the pages already fetched, so this must be longer than the time between runs. The schedule's pages are dropped once a run publishes them.
-* `CONTENT_REFRESH` - Seconds between refreshes of each kind of guide content: lists, list items, maps (default 3600)
+* `CONTENT_REFRESH` - Seconds between refreshes of each kind of guide content: lists, list items, maps, links (default 3600)
 * `MEDIA_BUDGET` - Seconds a local `python loader.py` run may spend on guide content and media (default 60); the Lambda uses what is left of its timeout. Media not copied yet is `null` in the cache and is picked up by the next run.
 * `MEDIA_DIR` - Where media is kept when `CACHE_FILE` is set (default: a `media` directory next to the cache file)
 * `CACHE_FILE` - When set, read/write the cache from this local file instead of S3 (local development)
@@ -191,7 +191,21 @@ Returns the guide's maps. Sort with `?sort=rank` for the guide's own order.
 }
 ```
 
-`/lists/<id>`, `/list-items/<id>`, and `/maps/<id>` each return a single object.
+### GET /links
+
+Returns the guide's links between sessions and list items: a performer to the sets they play, a session to its speakers. A link runs one way, from the `source` it is shown on to its `target`; where the guide links two things to each other there are two. `source_type` and `target_type` are `sessions` or `list-items`, the collection the id beside them belongs to. Links come in the guide's order (`rank`). Filter with `?source=<id>` or `?target=<id>`.
+```json
+{
+    "id": "500",
+    "source_type": "list-items",
+    "source": "100",
+    "target_type": "sessions",
+    "target": "29587736",
+    "rank": 1.0
+}
+```
+
+`/lists/<id>`, `/list-items/<id>`, `/maps/<id>`, and `/links/<id>` each return a single object.
 
 ### GET /media/&lt;key&gt;
 

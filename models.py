@@ -104,5 +104,11 @@ class ListItem(Record):
     fields = ("id", "name", "subtitle", "description", "lists", "locations", "image", "thumbnail", "contact_email")
 
 
+class Link(Record):
+    # One direction of a link between two things in the guide, shown on its source. The types are
+    # the names of the collections here that the ids belong to.
+    fields = ("id", "source_type", "source", "target_type", "target", "rank")
+
+
 class Map(Record):
     fields = ("id", "name", "description", "image", "rank")
