@@ -12,6 +12,10 @@ import models
 PAGES = {}
 
 
+# Guidebook's name for what a link joins -> the collection it is served in here.
+LINKABLE = {"schedule.session": "sessions", "custom_list.customlistitem": "list-items"}
+
+
 class Guidebook:
     def __init__(self, apikey, guide, baseurl="https://builder.guidebook.com/open-api/v1/", page_ttl=0, interval=0):
         # Seconds a fetched page stays good for (0: always fetch).
@@ -140,6 +144,21 @@ class Guidebook:
                 thumbnail=item.get("thumbnail"),
                 contact_email=item.get("contact_email"),
             )
+
+    def list_links(self):
+        for link in self.list_all("links"):
+            source_type = LINKABLE.get(link.get("source_content_type"))
+            target_type = LINKABLE.get(link.get("target_content_type"))
+            # A link can also point at a PDF, a web view or a video, none of which are mirrored.
+            if source_type and target_type:
+                yield models.Link(
+                    id=str(link.get("id")),
+                    source_type=source_type,
+                    source=str(link.get("source_object_id")),
+                    target_type=target_type,
+                    target=str(link.get("target_object_id")),
+                    rank=link.get("rank") or 0,
+                )
 
     def list_maps(self):
         for guide_map in self.list_all("maps"):

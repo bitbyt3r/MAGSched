@@ -16,6 +16,7 @@ CONTENT = {
     "lists": "list_custom_lists",
     "list_items": "list_list_items",
     "maps": "list_maps",
+    "links": "list_links",
 }
 MEDIA_FIELDS = ("image", "thumbnail")
 
@@ -114,9 +115,13 @@ def refresh_content(source, previous, store, download, deadline, now):
             continue
         try:
             records = list(getattr(source, CONTENT[key])())
-        except Exception as error:
+        except TimeoutError as error:
             print("content", key, error)
             break
+        except Exception as error:
+            # Refused for this kind alone (a guide without it, say): the others still get their turn.
+            print("content", key, error)
+            continue
         untried = mirror_media(records, store, download, deadline)
         content[key] = [x.serialize() for x in records]
         if not untried:

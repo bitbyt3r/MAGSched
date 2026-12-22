@@ -97,6 +97,12 @@ def test_guidebook_content_parsing():
         "custom-list-items": [{"id": 8, "name": "A", "description_html": "<p>x</p>", "custom_lists": [1],
                                "locations": [3], "image": "http://i/a.png", "thumbnail": None}],
         "maps": [{"id": 6, "name": "Atrium", "description": None, "image": "http://i/m.png", "rank": None}],
+        "links": [
+            {"id": 40, "source_content_type": "custom_list.customlistitem", "source_object_id": 8,
+             "target_content_type": "schedule.session", "target_object_id": 31, "rank": 2.0},
+            {"id": 41, "source_content_type": "schedule.session", "source_object_id": 31,
+             "target_content_type": "uri_resource.pdffile", "target_object_id": 5, "rank": 0.0},
+        ],
     }
     asked = []
 
@@ -112,6 +118,9 @@ def test_guidebook_content_parsing():
     assert item["description"] == "<p>x</p>" and item["lists"] == ["1"] and item["locations"] == ["3"]
     assert next(source.list_maps()).serialize() == {
         "id": "6", "name": "Atrium", "description": None, "image": "http://i/m.png", "rank": 0}
+    # Only links between things that are mirrored: the one to a PDF is left out.
+    assert [x.serialize() for x in source.list_links()] == [{
+        "id": "40", "source_type": "list-items", "source": "8", "target_type": "sessions", "target": "31", "rank": 2.0}]
 
 
 class FakeSource:
@@ -137,6 +146,10 @@ class FakeSource:
     def list_maps(self):
         return self._list("maps", [models.Map(id="3", name="M", image="https://x/m.png", rank=0)])
 
+    def list_links(self):
+        return self._list("links", [models.Link(id="4", source_type="list-items", source="2",
+                                                 target_type="sessions", target="7", rank=0)])
+
 
 def ok_download(url):
     return b"x", "image/png"
@@ -148,18 +161,26 @@ def test_refresh_content_keeps_previous_when_guidebook_fails():
     content, fetched = loader.refresh_content(source, previous, FakeStore(), ok_download, float("inf"), now=10_000)
     assert content["lists"] == previous["lists"] and fetched["lists"] == 5
     # Stalest first: the two never fetched were tried before the one that had been.
-    assert source.asked == ["list_items", "maps", "lists"]
+    assert source.asked == ["list_items", "maps", "links", "lists"]
     assert content["maps"][0]["image"].startswith("/media/") and fetched["maps"] == 10_000
     assert source.deadline is None
 
 
+def test_refresh_content_goes_on_past_a_kind_guidebook_refuses():
+    source = FakeSource()
+    source.list_links = lambda: (_ for _ in ()).throw(RuntimeError("GET links returned 403"))
+    content, fetched = loader.refresh_content(source, {}, FakeStore(), ok_download, float("inf"), now=10_000)
+    assert content["links"] == [] and "links" not in fetched
+    assert content["lists"][0]["name"] == "Guests" and fetched["maps"] == 10_000
+
+
 def test_refresh_content_skips_what_is_fresh():
-    previous = {"maps": [{"id": "3"}], "content_fetched": {"lists": 9_000, "list_items": 9_000, "maps": 9_000}}
+    previous = {"maps": [{"id": "3"}], "content_fetched": dict.fromkeys(loader.CONTENT, 9_000)}
     source = FakeSource()
     content, fetched = loader.refresh_content(source, previous, FakeStore(), ok_download, float("inf"), now=10_000)
     assert source.asked == [] and content["maps"] == [{"id": "3"}] and fetched["maps"] == 9_000
     loader.refresh_content(source, previous, FakeStore(), ok_download, float("inf"), now=20_000)
-    assert sorted(source.asked) == ["list_items", "lists", "maps"]
+    assert sorted(source.asked) == ["links", "list_items", "lists", "maps"]
 
 
 def test_refresh_content_comes_back_for_uncopied_media():

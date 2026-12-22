@@ -306,5 +306,31 @@
    "image": "/media/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png",
    "rank": 0.0
   }
+ ],
+ "links": [
+  {
+   "id": "501",
+   "source_type": "list-items",
+   "source": "100",
+   "target_type": "sessions",
+   "target": "2",
+   "rank": 2.0
+  },
+  {
+   "id": "500",
+   "source_type": "list-items",
+   "source": "100",
+   "target_type": "sessions",
+   "target": "1",
+   "rank": 1.0
+  },
+  {
+   "id": "502",
+   "source_type": "sessions",
+   "source": "1",
+   "target_type": "list-items",
+   "target": "100",
+   "rank": 0.0
+  }
  ]
 }

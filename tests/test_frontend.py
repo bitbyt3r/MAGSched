@@ -117,6 +117,11 @@ def test_guide_content(client):
     assert [x["name"] for x in maps] == ["Atrium", "Lower Level"]
     assert client.get("/sessions/1").json["image"].startswith("/media/")
     assert client.get("/sessions/2").json["image"] is None
+    # What a list item links to, in the guide's order; and what links to a session.
+    links = client.get("/links?source=100").json
+    assert [x["target"] for x in links] == ["1", "2"]
+    assert [x["source"] for x in client.get("/links?target_type=sessions&target=2").json] == ["100"]
+    assert client.get("/links/502").json["source_type"] == "sessions"
 
 
 def test_media(client, tmp_path, monkeypatch):

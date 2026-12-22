@@ -81,7 +81,7 @@ def shift_onto_now(sessions):
 
 
 # URL name -> model, for the guide content cached alongside the schedule.
-CONTENT = {"lists": models.CustomList, "list-items": models.ListItem, "maps": models.Map}
+CONTENT = {"lists": models.CustomList, "list-items": models.ListItem, "maps": models.Map, "links": models.Link}
 
 
 def get_collection(collection):
@@ -142,7 +142,8 @@ def search(collection, default_limit=10):
             filtered = [x for x in filtered if x[key] == (value.lower() == "true")]
         else:
             filtered = [x for x in filtered if x[key] == value]
-    default_sort = "start_time" if collection == "sessions" else "name"
+    # Links have no name: they come in the order the guide shows them on their source.
+    default_sort = {"sessions": "start_time", "links": "rank"}.get(collection, "name")
     filtered.sort(key=lambda x: x.get(request.args.get("sort", default_sort)))
     if collection == "sessions":
         for session in filtered:

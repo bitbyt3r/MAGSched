@@ -26,7 +26,7 @@ request_interval = float(os.environ.get("REQUEST_INTERVAL", "1"))
 # time exits cleanly and the next run resumes from the pages this one got, so this has to be longer
 # than the time between runs. The schedule's pages are dropped as soon as a run publishes them.
 page_ttl = float(os.environ.get("PAGE_TTL", "1800"))
-# Seconds between refreshes of each kind of guide content (lists, list items, maps). The schedule is
+# Seconds between refreshes of each kind of guide content (lists, list items, maps, links). The schedule is
 # fetched on every run; this content changes rarely and costs many Guidebook requests.
 content_refresh = float(os.environ.get("CONTENT_REFRESH", "3600"))
 
